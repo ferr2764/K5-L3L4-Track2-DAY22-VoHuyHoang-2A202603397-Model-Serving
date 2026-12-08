@@ -66,9 +66,16 @@ def llama_server(model: str, port: int = 8792, ctx: int = 4096, parallel: int = 
             time.sleep(0.4)
         yield url, argv
     finally:
-        proc.send_signal(signal.SIGINT)
         try:
-            proc.wait(timeout=20)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        fh.close()
+            if proc.poll() is None:
+                if os.name == "nt":
+                    proc.terminate()  # Windows Popen does not support SIGINT.
+                else:
+                    proc.send_signal(signal.SIGINT)
+                try:
+                    proc.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+        finally:
+            fh.close()

@@ -1,7 +1,7 @@
 # LAB 22 · Báo cáo: engine + quant nào cho Trợ lý Vận hành trên máy của chúng tôi?
 
-Nhóm: [điền tên, 1–3 người] · Máy: [điền chip, RAM, GPU nếu có] · Engine + phiên bản: [điền, ví dụ llama.cpp b12977]
-Model: [điền, ví dụ Qwen3-8B] · Ngày đo: [điền]
+Nhóm: Võ Huy Hoàng - 2A202603397 · Máy: Intel Core i9-12900H, RAM 24 GB, NVIDIA GeForce RTX 3060 Laptop GPU (6 GB VRAM), Windows 11 · Engine + phiên bản: llama.cpp 1.1.1-dev (build 13070, commit b40e0def7)
+Model: Qwen3-8B · Ngày đo: 08/12/2026 · Python: 3.12.10 · Driver NVIDIA: 610.74
 
 ## Khuyến nghị
 
@@ -16,11 +16,42 @@ Model: [điền, ví dụ Qwen3-8B] · Ngày đo: [điền]
 
 ## 1 · KV calculator
 
-[điền: bytes/token của ba config, công thức đã dùng, và so sánh với số llama-server báo ở cùng -c. Lệch bao nhiêu, vì sao.]
+Với attention chuẩn, mỗi token lưu một vector K và một vector V cho mỗi KV head trong mỗi layer:
+
+```text
+bytes/token = 2 × layers × kv_heads × head_dim × bytes/phần tử
+KV MiB = bytes/token × context_cells / 2^20
+```
+
+Với KV f16, mỗi phần tử chiếm 2 byte. Kết quả tính từ các config, lấy từ `results/kv.json`:
+
+| Config | Layers | KV heads | Head dim | Byte/token (f16) | KV MiB tại 4096 cell |
+|---|---:|---:|---:|---:|---:|
+| Qwen3-0.6B | 28 | 8 | 128 | 114688 | 448 |
+| Qwen3-1.7B | 28 | 8 | 128 | 114688 | 448 |
+| Qwen3-4B | 36 | 8 | 128 | 147456 | 576 |
+| Qwen3-8B | 36 | 8 | 128 | 147456 | 576 |
+| Qwen3-14B | 40 | 8 | 128 | 163840 | 640 |
+
+Đối chiếu thực tế với `Qwen3-8B-Q4_K_M.gguf`, `-c 4096`, `-np 1`, `-ctk f16 -ctv f16`: tính được **576 MiB**, server báo **576 MiB** cho 4096 cell, sai lệch **0,00%**, đạt yêu cầu ≤ 2%. Kết quả phù hợp vì Qwen3 dùng attention chuẩn với GQA; phép tính sử dụng số KV head thay vì số query head. Q4_K_M là kiểu quant của trọng số, còn cache trong phép đo này vẫn là f16. Công thức trên không áp dụng trực tiếp cho hybrid attention hoặc MLA.
+
+Lệnh tái lập:
+
+```powershell
+python steps/1_kv.py --model models/Qwen3-8B-Q4_K_M.gguf --config data/configs/Qwen3-8B.json --ctx 4096 --cache-types f16
+```
+
+Để chạy trên Windows, đã sửa phần dừng tiến trình trong `servekit/server.py`: dùng `terminate()` thay cho `send_signal(SIGINT)` trên Windows vì cách cũ gây lỗi `Unsupported signal: 2`. Thay đổi này phục vụ quản lý tiến trình, không thay đổi công thức hay cách tính số đo.
 
 ## 2 · Thứ tự prompt
 
-[điền: TTFT trung vị của A, B (reuse 0), B (reuse 256) và cache_n. Trước khi đo bạn dự đoán gì? Kết quả có khác dự đoán không, vì sao?]
+**Dự đoán trước khi chạy Task 2:** A sẽ có TTFT trung vị thấp hơn B vì khối system, luật và tool schema cố định nằm ở đầu prompt, cho phép tái sử dụng một prefix dài. Ở B, timestamp thay đổi gần đầu prompt sẽ làm prefix chung ngắn lại; do đó dự đoán `cache_n` thấp hơn và `prompt_n` cao hơn A.
+
+Dự đoán B với `--cache-reuse 256` vẫn không đạt mức TTFT thấp như A: dựa trên hướng dẫn đã đọc về b12977, reuse không khắc phục được token mới thay đổi ở đầu prompt. Đây là giả thuyết có tham khảo tài liệu lab, chưa phải kết quả trên máy này; cần kiểm chứng với build 13070 đang sử dụng.
+
+Kế hoạch đo: ba biến thể A (reuse 0), B (reuse 0), B (reuse 256), mỗi biến thể 20 lượt đo sau warm-up, một slot, cùng model Qwen3-8B-Q4_K_M.
+
+[điền sau khi đo: TTFT trung vị, cache_n và prompt_n của cả ba biến thể; so sánh kết quả với dự đoán và giải thích.]
 
 ![TTFT theo lượt](../results/prompt_order.svg)
 
