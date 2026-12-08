@@ -1,0 +1,21 @@
+{
+  "source": "unsloth/Qwen3-8B-GGUF",
+  "revision": "a6adef130ffb23ddaf1a62fec9dced968c9bc482",
+  "sha256": "5e416a2020fe63e76ea13c8979be35fc6070aaf3578f7876400c55c2f5c3eb30",
+  "argv": [
+    "D:/tools/llama-perplexity.exe",
+    "-m",
+    "C:\\Users\\Admin\\AppData\\Local\\Temp\\lab22-qwen3-8b-bf16\\Qwen3-8B-BF16.gguf",
+    "-f",
+    "D:\\Hoang\\VinUni\\Labs\\K5-L3L4-Track2-DAY22-VoHuyHoang-2A202603397-Model-Serving\\data\\logix\\kld_text.txt",
+    "-c",
+    "512",
+    "--chunks",
+    "8",
+    "--kl-divergence-base",
+    "D:\\Hoang\\VinUni\\Labs\\K5-L3L4-Track2-DAY22-VoHuyHoang-2A202603397-Model-Serving\\results\\Qwen3-8B-BF16.kld",
+    "-ngl",
+    "8"
+  ],
+  "log": "results\\logs\\base-Qwen3-8B-BF16.log"
+}

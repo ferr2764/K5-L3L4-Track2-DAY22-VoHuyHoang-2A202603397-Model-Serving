@@ -46,24 +46,32 @@ def read_gate() -> dict:
     return g
 
 
-def bench(model: str, repeats: int) -> dict:
-    out = subprocess.run([find("llama-bench"), "-m", model, "-p", "512", "-n", "128", "-r", str(repeats), "-o", "json"],
-                         capture_output=True, text=True, timeout=1800)
+def bench(model: str, repeats: int, gpu_layers: int | None = None) -> dict:
+    cmd = [find("llama-bench"), "-m", model, "-p", "512", "-n", "128", "-r", str(repeats), "-o", "json"]
+    if gpu_layers is not None:
+        cmd += ["-ngl", str(gpu_layers)]
+    out = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800)
+    log = ROOT / "results" / "logs" / f"bench-{Path(model).stem}.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text(out.stdout + "\n" + out.stderr, encoding="utf-8")
     if out.returncode != 0:
         raise SystemExit(f"llama-bench lỗi:\n{out.stderr[-1500:]}")
     rows = json.loads(out.stdout)
     pp = next(r for r in rows if r["n_prompt"] > 0)
     tg = next(r for r in rows if r["n_gen"] > 0)
     return {"pp512_tok_s": pp["avg_ts"], "pp512_std": pp["stddev_ts"], "tg128_tok_s": tg["avg_ts"], "tg128_std": tg["stddev_ts"],
-            "tg128_samples": tg["samples_ts"], "repeats": repeats, "model_type": tg.get("model_type"), "device": tg.get("gpu_info") or tg.get("cpu_info")}
+            "tg128_samples": tg["samples_ts"], "repeats": repeats, "model_type": tg.get("model_type"), "device": tg.get("gpu_info") or tg.get("cpu_info"),
+            "bench_argv": cmd, "bench_log": str(log.relative_to(ROOT))}
 
 
 _NUM = r"([-\d.]+)"
 
 
-def kld(model: str, base: str, ctx: int, chunks: int, log: Path) -> dict:
+def kld(model: str, base: str, ctx: int, chunks: int, log: Path, gpu_layers: int | None = None) -> dict:
     cmd = [find("llama-perplexity"), "-m", model, "--kl-divergence-base", base, "--kl-divergence", "-c", str(ctx), "--chunks", str(chunks)]
-    out = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
+    if gpu_layers is not None:
+        cmd += ["-ngl", str(gpu_layers)]
+    out = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3600)
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text(out.stdout + out.stderr, encoding="utf-8")
     t = out.stdout + out.stderr
@@ -84,10 +92,11 @@ def make_base(base_model: str, ctx: int, chunks: int, out: Path) -> str:
     return str(out)
 
 
-def vi_score(model: str, port: int) -> dict:
+def vi_score(model: str, port: int, gpu_layers: int | None = None) -> dict:
     tasks = load_jsonl("vi_tasks.jsonl")
     rows = []
-    with llama_server(model, port, 4096, 1, log=ROOT / "results" / "logs" / f"vi-{Path(model).stem}.log") as (url, _):
+    extra = [] if gpu_layers is None else ["-ngl", str(gpu_layers)]
+    with llama_server(model, port, 4096, 1, extra=extra, log=ROOT / "results" / "logs" / f"vi-{Path(model).stem}.log") as (url, _):
         for t in tasks:
             r = complete_sync(url, {"prompt": gate_prompt(t), "n_predict": 32, "temperature": 0, "seed": 0})
             rows.append({"id": t["id"], "kind": t["kind"], "ok": bool(r.ok and gate_correct(t, r.text)), "answer": t["answer"],
@@ -106,6 +115,7 @@ def main():
     ap.add_argument("--repeats", type=int, default=5)
     ap.add_argument("--reference", help="model so điểm tiếng Việt (mặc định: file lớn nhất trong --models)")
     ap.add_argument("--port", type=int, default=8792)
+    ap.add_argument("--gpu-layers", type=int, help="giới hạn GPU offload giống nhau cho các quant; bỏ trống giữ mặc định engine")
     a = ap.parse_args()
     gate = read_gate()
     if not (a.kld_base or a.base_model):
@@ -116,12 +126,13 @@ def main():
     for m in a.models:
         name = Path(m).name
         print(f"… {name}: llama-bench ×{a.repeats}")
-        b = bench(m, a.repeats)
+        b = bench(m, a.repeats, a.gpu_layers)
         print(f"… {name}: KLD ({a.chunks} chunk)")
-        k = kld(m, base, a.ctx, a.chunks, ROOT / "results" / "logs" / f"kld-{Path(m).stem}.log")
+        k = kld(m, base, a.ctx, a.chunks, ROOT / "results" / "logs" / f"kld-{Path(m).stem}.log", a.gpu_layers)
         print(f"… {name}: 30 task tiếng Việt")
-        v = vi_score(m, a.port)
+        v = vi_score(m, a.port, a.gpu_layers)
         rows.append({"model": name, "size_gib": Path(m).stat().st_size / 2**30, **b, "kld": k, "vi": v})
+        save("quant-progress.json", stamp(f"llama.cpp {version()}", gate_thresholds=gate, gpu_layers=a.gpu_layers, rows=rows))
 
     ref = next((r for r in rows if a.reference and r["model"] == Path(a.reference).name), max(rows, key=lambda r: r["size_gib"]))
     for r in rows:
@@ -144,7 +155,7 @@ def main():
                   {"name": "điểm VN %", "vals": [r["vi"]["score_pct"] for r in rows]},
                   {"name": "same-top %", "vals": [r["kld"]["same_top_pct"] for r in rows]}],
                  title="Quant ladder: tốc độ decode, điểm tiếng Việt, tỉ lệ trùng token đầu", ylabel="")
-    save("quant.json", stamp(f"llama.cpp {version()}", gate_thresholds=gate, kld_base=Path(base).name, rows=rows))
+    save("quant.json", stamp(f"llama.cpp {version()}", gate_thresholds=gate, kld_base=Path(base).name, gpu_layers=a.gpu_layers, rows=rows))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 {
- "max_mean_kld": null,
- "min_same_top_pct": null,
- "max_vi_drop_pts": null,
- "why": ""
+ "max_mean_kld": 0.05,
+ "min_same_top_pct": 90,
+ "max_vi_drop_pts": 5,
+ "why": "Chốt trước khi đo: giới hạn mean KLD ở 0,05 và giữ ít nhất 90% top-1 so với BF16; điểm 30 task tiếng Việt được phép giảm tối đa 5 điểm phần trăm so với Q8_0. Đây là ngưỡng thử nghiệm cho lab, chưa phải bảo đảm chất lượng triển khai."
 }
