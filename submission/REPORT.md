@@ -51,7 +51,17 @@ Dự đoán B với `--cache-reuse 256` vẫn không đạt mức TTFT thấp nh
 
 Kế hoạch đo: ba biến thể A (reuse 0), B (reuse 0), B (reuse 256), mỗi biến thể 20 lượt đo sau warm-up, một slot, cùng model Qwen3-8B-Q4_K_M.
 
-[điền sau khi đo: TTFT trung vị, cache_n và prompt_n của cả ba biến thể; so sánh kết quả với dự đoán và giải thích.]
+Kết quả từ `results/prompt_order.json`, mỗi biến thể 20 lượt sau warm-up:
+
+| Biến thể | TTFT trung vị (ms) | prompt_n trung vị | cache_n trung vị |
+|---|---:|---:|---:|
+| A, reuse 0 | 773 | 42,5 | 2990 |
+| B, reuse 0 | 21586 | 3018,5 | 14 |
+| B, reuse 256 | 21832 | 3018,5 | 14 |
+
+B với reuse 0 có TTFT trung vị cao gấp khoảng **27,9 lần** A. A lấy được 2990 token từ cache và chỉ tính lại trung vị 42,5 token; B chỉ lấy được 14 token từ cache và phải tính lại trung vị 3018,5 token. Kết quả phù hợp với dự đoán: đặt timestamp thay đổi ở đầu làm mất khả năng tái sử dụng phần lớn prefix cố định.
+
+Với B, tăng cache-reuse từ 0 lên 256 không cải thiện lượng cache: cache_n và prompt_n trung vị giữ nguyên; TTFT trung vị là 21,832 s so với 21,586 s. Chênh lệch TTFT khoảng 1,1% không đủ để kết luận reuse làm chậm; bằng chứng rõ hơn là không có thêm token được lấy từ cache. Quan sát trên build 13070 phù hợp với cơ chế đã mô tả trong tài liệu lab: reuse không vượt qua được token mới thay đổi ở đầu prompt. Khuyến nghị về bố cục là đặt system, luật và tool schema cố định trước, thông tin thay đổi sau.
 
 ![TTFT theo lượt](../results/prompt_order.svg)
 
